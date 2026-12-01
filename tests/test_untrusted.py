@@ -116,8 +116,8 @@ def test_annotationen():
     assert len(tools) == 8
     for name, t in tools.items():
         a = t.annotations
-        assert a is not None and a.destructiveHint is False and a.openWorldHint is False, name
-        assert a.readOnlyHint is (name != "anhang_ablegen"), name
+        assert a is not None and a.destructive_hint is False and a.open_world_hint is False, name
+        assert a.read_only_hint is (name != "anhang_ablegen"), name
 
 
 def test_instructions():
@@ -176,7 +176,7 @@ class _ProbeReader:
 
 
 def test_readyz_http(monkeypatch):
-    app = mcp_server.mcp.streamable_http_app()
+    app = mcp_server.asgi_app()
     with TestClient(app) as c:  # Session-Manager läuft nur einmal je Instanz → ein Client
         _reset(monkeypatch)
         monkeypatch.setattr(mcp_server, "_reader", lambda: _ProbeReader())

@@ -15,6 +15,7 @@ from datetime import date, datetime
 from typing import Self
 
 from imapclient import IMAPClient
+from imapclient.exceptions import IMAPClientError as ImapFehler  # noqa: F401 — für mcp_server
 
 from .config import ImapConfig
 from .headers import decode_mime_header

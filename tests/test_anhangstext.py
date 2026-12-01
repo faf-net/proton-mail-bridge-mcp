@@ -127,3 +127,25 @@ def test_nicht_lesbares_mit_hinweis():
 )
 def test_lesbarkeit(typ, name, erwartet):
     assert ocr.lesbarkeit(typ, name) == erwartet
+
+
+def test_ocr_bild_ohne_formatangabe(monkeypatch):
+    """Handyfotos (Pillow-Format „MPO“) lehnte pytesseract ab — _ocr reicht eine Kopie ohne
+    Formatangabe weiter und wendet die EXIF-Drehung an (gemessen 01.12.2026)."""
+    import io
+
+    from PIL import Image
+
+    gesehen = {}
+
+    def attrappe(bild, lang=None, timeout=None):
+        gesehen.update(format=bild.format, mode=bild.mode, size=bild.size)
+        return "ok"
+
+    monkeypatch.setattr(ocr.pytesseract, "image_to_string", attrappe)
+    puffer = io.BytesIO()
+    exif = Image.Exif()
+    exif[0x0112] = 6  # um 90° gedreht aufgenommen
+    Image.new("RGB", (40, 20), "white").save(puffer, "JPEG", exif=exif)
+    assert ocr._ocr(puffer.getvalue()) == "ok"
+    assert gesehen == {"format": None, "mode": "RGB", "size": (20, 40)}

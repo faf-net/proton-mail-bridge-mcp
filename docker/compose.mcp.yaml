@@ -18,7 +18,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: proton-mail-mcp:2026-12-01
+    image: proton-mail-mcp:2026-12-01b
     container_name: proton-mcp
     restart: unless-stopped
     env_file:

@@ -13,8 +13,9 @@ import json
 import os
 import sys
 
+import httpx2
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 
 for _s in (sys.stdout, sys.stderr):
     if hasattr(_s, "reconfigure"):
@@ -30,9 +31,9 @@ MAILBOXES = [
 
 
 def un(r):
-    if r.isError:
+    if r.is_error:
         return {"_error": r.content[0].text if r.content else "?"}
-    sc = r.structuredContent
+    sc = r.structured_content
     return sc.get("result", sc) if isinstance(sc, dict) else json.loads(r.content[0].text)
 
 
@@ -40,11 +41,10 @@ async def main() -> int:
     if not TOKEN:
         sys.exit("MCP_SMOKE_TOKEN fehlt.")
     ok = True
-    async with streamablehttp_client(URL, headers={"Authorization": f"Bearer {TOKEN}"}) as (  # noqa: SIM117
-        r,
-        w,
-        _,
-    ):
+    http = httpx2.AsyncClient(
+        headers={"Authorization": f"Bearer {TOKEN}"}, timeout=httpx2.Timeout(30, read=300)
+    )
+    async with http, streamable_http_client(URL, http_client=http) as (r, w):  # noqa: SIM117
         async with ClientSession(r, w) as s:
             await s.initialize()
             hit = None

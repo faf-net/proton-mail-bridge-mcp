@@ -28,6 +28,7 @@ from dataclasses import dataclass
 import pymupdf
 import pytesseract
 from PIL import Image as PILImage
+from PIL import ImageOps
 
 OCR_LANG = "deu+eng"
 MIN_TEXT_LEN = 30  # darunter gilt ein PDF als "kein echter Text" -> OCR
@@ -156,7 +157,12 @@ def _pdf_pngs(doc: pymupdf.Document, max_pages: int, dpi: int = DEFAULT_DPI) -> 
 
 def _ocr(png: bytes) -> str:
     with PILImage.open(io.BytesIO(png)) as img:
-        return pytesseract.image_to_string(img, lang=OCR_LANG, timeout=OCR_TIMEOUT)
+        # Kopie ohne Formatangabe übergeben: pytesseract lehnt Formate ab, die es nicht kennt
+        # (Handyfotos meldet Pillow als „MPO“, dazu AVIF/HEIF) — „Unsupported image format/type“,
+        # am 01.12.2026 an einer echten Mail gemessen. Die Kopie speichert es selbst als PNG.
+        # Dabei die EXIF-Drehung anwenden, sonst liest die OCR Hochkantfotos quer.
+        bild = ImageOps.exif_transpose(img).convert("L" if img.mode == "L" else "RGB")
+    return pytesseract.image_to_string(bild, lang=OCR_LANG, timeout=OCR_TIMEOUT)
 
 
 def _pdf_auszug(doc: pymupdf.Document) -> Auszug:

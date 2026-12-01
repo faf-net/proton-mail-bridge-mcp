@@ -40,15 +40,16 @@ import anyio
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
-from mcp.server.fastmcp import Context, FastMCP, Image
+from mcp.server.mcpserver import Context, Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import ablage, audit, echtheit, untrusted
+from . import ablage, audit, echtheit, kurz, untrusted
 from .config import SCOPE_ABLAGE, SCOPE_ATTACHMENTS, SCOPE_READ, ImapConfig, McpConfig
-from .imap_client import Attachment, Email, ProtonMailReader
+from .imap_client import Attachment, Email, ImapFehler, ProtonMailReader
 from .message import html_to_text, parse_email
 from .oauth import DEFAULT_SCOPES, MinimalOAuthProvider, StaticTokenVerifier
 from .ocr import lesbarkeit
@@ -60,6 +61,9 @@ MAX_SEARCH_LIMIT = 200
 DEFAULT_MAX_CHARS = 20_000
 # Harte Obergrenze für max_chars: auch 0, negative oder riesige Werte landen hier.
 MAX_CHARS_CAP = 100_000
+# get_thread(mit_text=true): Text nur für die neuesten Mails und je Mail begrenzt.
+THREAD_TEXT_MAILS = 20
+THREAD_TEXT_ZEICHEN_MAX = 5_000
 TRUNCATED_MARKER = "\n\n[… gekürzt: {rest} Zeichen weggelassen …]"
 
 # Lesende Tools: ändern nichts, gleiche Eingabe → gleiches Ergebnis, nur das eigene Postfach.
@@ -79,6 +83,13 @@ INSTRUCTIONS = (
     "Eine uid gilt nur zusammen mit ihrem mailbox. "
     "Mehr als 200 Treffer: mit vor_uid = naechste_vor_uid weiterblättern, solange weitere=true. "
     "Ganze Unterhaltung: get_thread(uid, mailbox); deren UIDs gelten in „All Mail“. "
+    "Kontext sparen: get_thread(…, mit_text=true) liefert die Unterhaltung mit dem neuen Text "
+    "je Mail in einem Aufruf; get_email(…, ohne_zitate=true) lässt zitierte Vorgänger weg; "
+    "lange Texte mit ab_zeichen = weiter_ab_zeichen seitenweise lesen. "
+    "Anhänge zuerst mit get_attachment_text lesen (OCR, bei Zahlen am genauesten). Nur wenn das "
+    "bei einem Scan oder Foto wenig oder wirren Text liefert: get_attachment_image und das Bild "
+    "selbst lesen (braucht den Scope proton.attachments) — daraus gelesene Zahlen und Beträge "
+    "als unsicher kennzeichnen. "
     "reply_to_weicht_ab=true (Antworten gehen an eine fremde Domain) ist ein Warnsignal — "
     "außer bei Newslettern und Verteilern (abmelde_link=true), dort ist es üblich. "
     "Jede Mail trägt `echtheit` aus Protons eigenen Prüfungen (SPF/DKIM/DMARC, Spamwert): "
@@ -116,7 +127,7 @@ _mcp_cfg = McpConfig.from_env()
 _static = StaticTokenVerifier(_mcp_cfg.static_tokens)
 
 
-def _build_server() -> FastMCP:
+def _build_server() -> MCPServer:
     if _mcp_cfg.oauth_enabled:
         provider = MinimalOAuthProvider(
             static=_static,
@@ -137,10 +148,9 @@ def _build_server() -> FastMCP:
         log.warning(
             "OAuth-Authorization-Server AKTIV — nur hinter Cloudflare Access mit JWT-Gate betreiben."
         )
-        return FastMCP(
+        return MCPServer(
             "proton-mail",
             instructions=INSTRUCTIONS,
-            transport_security=_transport_security(),
             auth_server_provider=provider,
             auth=auth,
         )
@@ -155,16 +165,48 @@ def _build_server() -> FastMCP:
         # Statische Tokens tragen keine Audience - Ressourcenpruefung des SDK bewusst aus.
         validate_token_resource=False,
     )
-    return FastMCP(
+    return MCPServer(
         "proton-mail",
         instructions=INSTRUCTIONS,
-        transport_security=_transport_security(),
         token_verifier=_static,
         auth=auth,
     )
 
 
 mcp = _build_server()
+
+# Seit mcp 2.x sieht das Modell von einer unerwarteten Ausnahme nur noch „Error executing tool
+# <name>" — der Text bleibt auf dem Server. Was das Modell lesen und korrigieren soll (fehlender
+# Scope, falscher Ordner, falsches Datum, Größengrenze), muss deshalb als ToolError hinausgehen.
+# Alles andere bleibt bewusst verdeckt: Abstürze können Text aus der Mail tragen.
+_FUER_DAS_MODELL = (PermissionError, ValueError, KeyError, ablage.AblageFehler, ImapFehler)
+
+
+def _fehlertext(exc: BaseException) -> str:
+    if isinstance(exc, KeyError) and exc.args:
+        return str(exc.args[0])
+    return str(exc)
+
+
+def _werkzeug(annotations: ToolAnnotations):
+    """Wie ``@mcp.tool``, übersetzt aber erwartete Fehler in ToolError. Registriert wird die
+    Hülle; im Modul bleibt die ursprüngliche Funktion (Tests rufen sie direkt auf)."""
+
+    def deko(fn):
+        @functools.wraps(fn)
+        async def huelle(*args: Any, **kwargs: Any):
+            try:
+                return await fn(*args, **kwargs)
+            except _FUER_DAS_MODELL as exc:
+                raise ToolError(_fehlertext(exc)) from exc
+            except OSError as exc:
+                raise ToolError("Mail-Dienst (Bridge) nicht erreichbar.") from exc
+
+        mcp.tool(annotations=annotations)(huelle)
+        return fn
+
+    return deko
+
 
 # IMAP-Config beim ERSTEN Tool-Aufruf lesen (lazy) — so lässt sich das Modul
 # auch ohne gesetzte .env importieren (Tests/Tooling). Pro Aufruf wird dann
@@ -237,6 +279,15 @@ def _truncate(text: str, max_chars: int) -> tuple[str, bool]:
     return text[:max_chars] + TRUNCATED_MARKER.format(rest=len(text) - max_chars), True
 
 
+def _seite(text: str, ab_zeichen: int, max_chars: int) -> tuple[str, bool, int | None]:
+    """Wie _truncate, aber ab einer Startposition. Liefert (Text, gekürzt, weiter_ab_zeichen)."""
+    grenze = effective_max_chars(max_chars)
+    stueck, weiter = kurz.ausschnitt(text, ab_zeichen, grenze)
+    if weiter is None:
+        return stueck, False, None
+    return stueck + TRUNCATED_MARKER.format(rest=len(text) - weiter), True, weiter
+
+
 def _parse_since(since_date: str | None) -> date | None:
     if not since_date:
         return None
@@ -256,7 +307,7 @@ def _list_mailboxes() -> list[str]:
         return reader.list_mailboxes()
 
 
-@mcp.tool(annotations=_NUR_LESEN)
+@_werkzeug(_NUR_LESEN)
 async def list_mailboxes(ctx: Context | None = None) -> list[str]:
     """Alle Postfächer/Ordner (inkl. Proton-Labels) auflisten."""
     with _audit("list_mailboxes", ctx) as erg:
@@ -352,7 +403,7 @@ def _search_emails(
     return out
 
 
-@mcp.tool(annotations=_NUR_LESEN)
+@_werkzeug(_NUR_LESEN)
 async def search_emails(
     mailbox: str = "INBOX",
     subject: str | None = None,
@@ -420,13 +471,44 @@ async def search_emails(
         return out
 
 
-def _get_thread(uid: int, mailbox: str, limit: int) -> dict:
+def _thread_texte(reader: ProtonMailReader, mails: list[dict], zeichen_je_mail: int) -> int:
+    """Den neuen Text je Mail (ohne Zitate) in die Kurzinfos schreiben — höchstens für die
+    neuesten THREAD_TEXT_MAILS. Liefert die Zahl der gelieferten Zeichen."""
+    from .suche import ALLE_MAILS
+
+    je_mail = max(200, min(zeichen_je_mail, THREAD_TEXT_ZEICHEN_MAX))
+    summe = 0
+    for info in mails[-THREAD_TEXT_MAILS:]:
+        try:
+            roh = reader.fetch_raw(info["uid"], ALLE_MAILS, _mcp_cfg.max_message_bytes)
+        except (ValueError, KeyError) as exc:  # zu groß oder inzwischen weg
+            info["text_fehler"] = _fehlertext(exc)[:200]
+            continue
+        email = parse_email(info["uid"], roh)
+        text = email.text_body or (html_to_text(email.html_body) if email.html_body else "")
+        text, weg = kurz.ohne_zitate(text)
+        text, gekuerzt, _ = _seite(text, 0, je_mail)
+        text, _unsichtbar = untrusted.rahmen(text, "Mailtext ohne Zitate")
+        info["text"] = text
+        info["text_gekuerzt"] = gekuerzt
+        if weg:
+            info["zitate_weggelassen"] = weg
+        summe += len(text)
+    return summe
+
+
+def _get_thread(
+    uid: int, mailbox: str, limit: int, mit_text: bool = False, zeichen_je_mail: int = 1500
+) -> dict:
     from .suche import ALLE_MAILS
 
     limit = max(1, min(limit, MAX_SEARCH_LIMIT))
+    zeichen = 0
     with _reader() as reader:
         erg = reader.unterhaltung(uid, mailbox, limit=limit)
         mails = _kurzinfos(reader, erg.uids, ALLE_MAILS)  # älteste zuerst
+        if mit_text:
+            zeichen = _thread_texte(reader, mails, zeichen_je_mail)
     out: dict = {
         "mails": mails,
         "anzahl": len(mails),
@@ -434,6 +516,12 @@ def _get_thread(uid: int, mailbox: str, limit: int) -> dict:
         "durchsucht": erg.durchsucht,
         "ordner_ganz_durchsucht": erg.ordner_ganz,
     }
+    if mit_text:
+        out["content_trust"] = untrusted.CONTENT_TRUST
+        out["hinweis_inhalt"] = untrusted.HINWEIS
+        out["text_zeichen"] = zeichen
+        if len(mails) > THREAD_TEXT_MAILS:
+            out["text_nur_fuer_neueste"] = THREAD_TEXT_MAILS
     if not erg.ordner_ganz:
         out["hinweis"] = (
             f"Gesucht in den neuesten {erg.durchsucht} Mails von „All Mail“ — ältere Teile der "
@@ -442,23 +530,33 @@ def _get_thread(uid: int, mailbox: str, limit: int) -> dict:
     return out
 
 
-@mcp.tool(annotations=_NUR_LESEN)
+@_werkzeug(_NUR_LESEN)
 async def get_thread(
     uid: int,
     mailbox: str = "INBOX",
     limit: int = 50,
+    mit_text: bool = False,
+    zeichen_je_mail: int = 1500,
     ctx: Context | None = None,
 ) -> dict:
     """Die ganze Unterhaltung zu einer Mail (Vorgänger und Antworten, auch Gesendetes).
+
+    `mit_text=true` liefert zu jeder Mail gleich den neuen Text ohne die zitierten Vorgänger
+    (`text`, je Mail höchstens `zeichen_je_mail`, für die neuesten 20 Mails) — eine ganze
+    Unterhaltung in einem Aufruf statt vieler get_email. Der Text ist gerahmter fremder Text.
 
     Folgt Message-ID, References und In-Reply-To in „All Mail“. Liefert {mails: [...],
     anzahl, mailbox_der_uids, …}, älteste zuerst; die UIDs gelten in „All Mail“ — für den
     Inhalt get_email(uid, mailbox="All Mail"). Kurzinfos wie bei search_emails; Betreff und
     Absender sind fremder Text (content_trust=untrusted_email).
     """
-    with _audit("get_thread", ctx, mailbox=mailbox, uid=uid, limit=limit) as erg:
-        out = await _in_thread(_get_thread, uid, mailbox, limit)
-        erg.update(treffer=out["anzahl"], durchsucht=out["durchsucht"])
+    with _audit(
+        "get_thread", ctx, mailbox=mailbox, uid=uid, limit=limit, mit_text=mit_text or None
+    ) as erg:
+        out = await _in_thread(_get_thread, uid, mailbox, limit, mit_text, zeichen_je_mail)
+        erg.update(
+            treffer=out["anzahl"], durchsucht=out["durchsucht"], zeichen=out.get("text_zeichen")
+        )
         return out
 
 
@@ -474,7 +572,14 @@ def _antwort_woanders(von: str, antwort: str) -> bool:
     return bool(ziel) and not ziel <= _domains(von)
 
 
-def _get_email(uid: int, mailbox: str, include_html: bool, max_chars: int) -> dict:
+def _get_email(
+    uid: int,
+    mailbox: str,
+    include_html: bool,
+    max_chars: int,
+    ohne_zitate: bool = False,
+    ab_zeichen: int = 0,
+) -> dict:
     with _reader() as reader:
         roh = reader.fetch_raw(uid, mailbox, _mcp_cfg.max_message_bytes)
     email = parse_email(uid, roh)
@@ -484,7 +589,10 @@ def _get_email(uid: int, mailbox: str, include_html: bool, max_chars: int) -> di
     if not text_body and email.html_body:
         text_body = html_to_text(email.html_body)
         text_source = "html->text"
-    text_body, truncated = _truncate(text_body, max_chars)
+    zitate_weg = 0
+    if ohne_zitate:
+        text_body, zitate_weg = kurz.ohne_zitate(text_body)
+    text_body, truncated, weiter_ab = _seite(text_body, ab_zeichen, max_chars)
     text_body, unsichtbar = untrusted.rahmen(text_body, "Mailtext")
     out = {
         "uid": email.uid,
@@ -518,6 +626,10 @@ def _get_email(uid: int, mailbox: str, include_html: bool, max_chars: int) -> di
             for i, a in enumerate(email.attachments)
         ],
     }
+    if weiter_ab is not None:
+        out["weiter_ab_zeichen"] = weiter_ab
+    if zitate_weg:
+        out["zitate_weggelassen"] = zitate_weg
     if include_html:
         html, html_truncated = _truncate(email.html_body, max_chars)
         html, unsichtbar_html = untrusted.rahmen(html, "rohes HTML")
@@ -529,15 +641,21 @@ def _get_email(uid: int, mailbox: str, include_html: bool, max_chars: int) -> di
     return out
 
 
-@mcp.tool(annotations=_NUR_LESEN)
+@_werkzeug(_NUR_LESEN)
 async def get_email(
     uid: int,
     mailbox: str = "INBOX",
     include_html: bool = False,
     max_chars: int = DEFAULT_MAX_CHARS,
+    ohne_zitate: bool = False,
+    ab_zeichen: int = 0,
     ctx: Context | None = None,
 ) -> dict:
     """Vollständigen Mailinhalt per UID holen (Text + Anhang-Metadaten).
+
+    Kontext sparen: `ohne_zitate=true` lässt die zitierten Vorgängermails einer Antwortkette
+    weg (nur der neue Text; `zitate_weggelassen` nennt die Zeichenzahl). Lange Mails seitenweise
+    lesen: kleines `max_chars`, dann mit `ab_zeichen` = `weiter_ab_zeichen` fortsetzen.
 
     Standardmäßig nur der Textteil; fehlt er, wird der HTML-Teil zu Text
     reduziert (`text_source` sagt, was geliefert wurde). `include_html=true`
@@ -551,7 +669,9 @@ async def get_email(
     with _audit(
         "get_email", ctx, mailbox=mailbox, uid=uid, include_html=include_html or None
     ) as erg:
-        out = await _in_thread(_get_email, uid, mailbox, include_html, max_chars)
+        out = await _in_thread(
+            _get_email, uid, mailbox, include_html, max_chars, ohne_zitate, ab_zeichen
+        )
         erg.update(
             zeichen=len(out["text_body"]),
             anhaenge=len(out["attachments"]),
@@ -609,7 +729,7 @@ def _get_attachment(uid: int, mailbox: str, index: int | None, filename: str | N
     }
 
 
-@mcp.tool(annotations=_NUR_LESEN)
+@_werkzeug(_NUR_LESEN)
 async def get_attachment(
     uid: int,
     mailbox: str = "INBOX",
@@ -634,14 +754,19 @@ async def get_attachment(
 
 
 def _get_attachment_text(
-    uid: int, mailbox: str, index: int | None, filename: str | None, max_chars: int
+    uid: int,
+    mailbox: str,
+    index: int | None,
+    filename: str | None,
+    max_chars: int,
+    ab_zeichen: int = 0,
 ) -> dict:
     from .ocr import extract
 
     chosen = _select_attachment(uid, mailbox, index, filename, _mcp_cfg.max_attachment_bytes)
     auszug = extract(chosen.content, chosen.content_type, chosen.filename)
     method = auszug.methode
-    text, truncated = _truncate(auszug.text, max_chars)
+    text, truncated, weiter_ab = _seite(auszug.text, ab_zeichen, max_chars)
     text, unsichtbar = untrusted.rahmen(text, f"Anhangstext ({method})")
     out = {
         "filename": untrusted.kurzfeld(chosen.filename),
@@ -657,21 +782,27 @@ def _get_attachment_text(
         "hinweis": untrusted.HINWEIS,
         "text": text,
     }
+    if weiter_ab is not None:
+        out["weiter_ab_zeichen"] = weiter_ab
     if unsichtbar:
         out["unsichtbare_zeichen_entfernt"] = unsichtbar
     return out
 
 
-@mcp.tool(annotations=_NUR_LESEN)
+@_werkzeug(_NUR_LESEN)
 async def get_attachment_text(
     uid: int,
     mailbox: str = "INBOX",
     index: int | None = None,
     filename: str | None = None,
     max_chars: int = DEFAULT_MAX_CHARS,
+    ab_zeichen: int = 0,
     ctx: Context | None = None,
 ) -> dict:
     """Den Textinhalt eines Anhangs zurückgeben (PDFs, Bilder, Text, weitergeleitete Mails).
+
+    Lange Anhänge seitenweise: kleines `max_chars`, dann mit `ab_zeichen` = `weiter_ab_zeichen`
+    fortsetzen, solange das Feld geliefert wird.
 
     Digitales PDF -> eingebetteter Text (Seiten ohne Text zusätzlich per OCR); gescanntes
     PDF / Bild -> OCR (Tesseract, höchstens 5 Seiten); TXT, CSV, Markdown, JSON, XML, ICS,
@@ -686,7 +817,9 @@ async def get_attachment_text(
     with _audit(
         "get_attachment_text", ctx, mailbox=mailbox, uid=uid, **_anhang_felder(index, filename)
     ) as erg:
-        out = await _in_thread(_get_attachment_text, uid, mailbox, index, filename, max_chars)
+        out = await _in_thread(
+            _get_attachment_text, uid, mailbox, index, filename, max_chars, ab_zeichen
+        )
         erg.update(
             bytes=out["size"],
             methode=out["method"],
@@ -707,7 +840,7 @@ def _get_attachment_image(uid: int, mailbox: str, index: int | None, filename: s
     return Image(data=png, format="png")
 
 
-@mcp.tool(annotations=_NUR_LESEN)
+@_werkzeug(_NUR_LESEN)
 async def get_attachment_image(
     uid: int,
     mailbox: str = "INBOX",
@@ -806,7 +939,7 @@ def _anhang_ablegen(
     return out
 
 
-@mcp.tool(annotations=_ABLAGE)
+@_werkzeug(_ABLAGE)
 async def anhang_ablegen(
     uid: int,
     mailbox: str = "INBOX",
@@ -911,6 +1044,12 @@ async def readyz(_: Request) -> JSONResponse:
     )
 
 
+def asgi_app():
+    """ASGI-App des Servers. Seit mcp 2.x gehört der Host-/Origin-Schutz hierher, nicht mehr
+    in den Konstruktor — ohne die ausdrückliche Übergabe gälte der Standard für 127.0.0.1."""
+    return mcp.streamable_http_app(transport_security=_transport_security())
+
+
 def main() -> int:
     import uvicorn
 
@@ -934,7 +1073,7 @@ def main() -> int:
     # access_log aus: Zugriffszeilen enthalten Query-Strings der OAuth-Routen
     # und bringen im Betrieb nur Rauschen. Fehler werden weiter geloggt.
     uvicorn.run(
-        mcp.streamable_http_app(),
+        asgi_app(),
         host=_mcp_cfg.host,
         port=_mcp_cfg.port,
         access_log=False,

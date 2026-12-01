@@ -1,6 +1,6 @@
 # Wöchentliche Update-Vorschläge (seit 06.10.2026). Große Sprünge bewusst ausgenommen — sie
-# brauchen echte Arbeit, keinen Klick: mcp 2.x (pyproject pinnt <2; Fremdprojekte scheiterten
-# daran), imapclient 4.x (IMAP-Kern). ruff ist seit 06.10.2026 auf 0.16 nachgezogen; Minor-Sprünge
+# brauchen echte Arbeit, keinen Klick. mcp 2.x und imapclient 4.x sind seit 01.12.2026 umgesetzt;
+# der nächste große Sprung (mcp 3.x, imapclient 5.x) bleibt wieder ausgenommen. ruff ist seit 06.10.2026 auf 0.16 nachgezogen; Minor-Sprünge
 # sind wieder erlaubt — neue Regeln zeigt dann die CI. Erster Vorschlag
 # (PR #1, 06.10.2026) enthielt genau diese drei und fiel im ruff-Lauf durch.
 version: 2
@@ -25,4 +25,9 @@ updates:
       - dependency-name: imapclient
         update-types: ["version-update:semver-major"]
       - dependency-name: ruff
+        update-types: ["version-update:semver-major"]
+      # PyMuPDF 2.x zieht onnxruntime, numpy, pymupdf-layout und pymupdf4llm fest mit (01.12.2026
+      # gemessen: Umgebung 342 statt 148 MB). Für Text und Rendern unnötig, und mehr Code in einem
+      # Dienst, der fremde PDFs liest. Bleibt auf 1.x, bis es dafür keine Korrekturen mehr gibt.
+      - dependency-name: pymupdf
         update-types: ["version-update:semver-major"]

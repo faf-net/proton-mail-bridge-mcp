@@ -26,6 +26,11 @@ HTTP) and a few **bulk export scripts** on top of a shared read-only core.
 - **Search that works with umlauts and multiple words** — the Bridge compares IMAP `SEARCH`
   against encoded headers, so the server matches decoded text itself (see below, German).
 
+**Built for small context windows:** `get_thread(mit_text=true)` returns a whole conversation with
+only the new text of each mail, `get_email(ohne_zitate=true)` drops quoted predecessors, and long
+texts can be read page by page (`ab_zeichen`). `scripts/vision_vergleich.py` measures a local
+vision model against Tesseract on your own PDF attachments and prints numbers only.
+
 **Tools:** `list_mailboxes`, `search_emails`, `get_thread`, `get_email`, `get_attachment_text`
 (PDF text or OCR), `get_attachment`, `get_attachment_image` (render for vision models) and
 `anhang_ablegen` (store an attachment in a shared folder without passing the bytes through the
@@ -82,10 +87,10 @@ Betrieb und Aufbau mit Docker: [`docker/DEPLOY.md`](docker/DEPLOY.md).
 | Tool | Scope | Liefert |
 |---|---|---|
 | `list_mailboxes` | read | Ordner und Labels |
-| `get_thread` | read | ganze Unterhaltung (Message-ID/References/In-Reply-To in „All Mail“), älteste zuerst |
+| `get_thread` | read | ganze Unterhaltung (Message-ID/References/In-Reply-To in „All Mail“), älteste zuerst; `mit_text` liefert je Mail gleich den neuen Text ohne Zitate (`zeichen_je_mail`) |
 | `search_emails` | read | `{treffer, anzahl, durchsucht, ordner_ganz_durchsucht}`, Treffer mit uid, subject, from, to, date, Anhangszahl, max. 200 — Teiltext ohne Groß/klein, **Umlaute und mehrere Wörter funktionieren** (siehe unten); `before_date`; Blättern über 200 mit `vor_uid`/`naechste_vor_uid`, `uidvalidity` als Schutz |
-| `get_email` | read | Text (bei Bedarf HTML→Text), Anhang-Metadaten; `include_html`, `max_chars` |
-| `get_attachment_text` | read | PDF-Text oder OCR (`method`: pdf-text, ocr-pdf, ocr-image, encrypted, unsupported) |
+| `get_email` | read | Text (bei Bedarf HTML→Text), Anhang-Metadaten; `include_html`, `max_chars`; `ohne_zitate` lässt zitierte Vorgänger weg, `ab_zeichen` liest seitenweise weiter |
+| `get_attachment_text` | read | PDF-Text oder OCR (`method`: pdf-text, ocr-pdf, ocr-image, encrypted, unsupported); `ab_zeichen` liest seitenweise weiter |
 | `get_attachment` | attachments | Anhang als base64 |
 | `get_attachment_image` | attachments | erste PDF-Seite / Bild als PNG (Vision) |
 | `anhang_ablegen` | ablage | legt einen Anhang im Austauschordner ab; liefert nur Pfad, Größe, MIME, sha256 |

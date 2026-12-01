@@ -19,9 +19,10 @@ import json
 import os
 import sys
 
+import httpx2
 from dotenv import load_dotenv
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 
 load_dotenv()
 
@@ -45,9 +46,9 @@ EXPECTED_TOOLS = {
 
 def _unwrap(result):
     """Strukturierte Tool-Ausgabe holen — erst structuredContent, sonst Text-JSON."""
-    if result.isError:
+    if result.is_error:
         raise RuntimeError(result.content[0].text if result.content else "Tool-Fehler")
-    sc = result.structuredContent
+    sc = result.structured_content
     if sc is not None:
         return sc.get("result", sc) if isinstance(sc, dict) else sc
     return json.loads(result.content[0].text)
@@ -57,8 +58,10 @@ async def main() -> int:
     if not TOKEN:
         sys.exit("MCP_SMOKE_TOKEN fehlt.")
     ok = True
-    headers = {"Authorization": f"Bearer {TOKEN}"}
-    async with streamablehttp_client(URL, headers=headers) as (read, write, _):  # noqa: SIM117
+    http = httpx2.AsyncClient(
+        headers={"Authorization": f"Bearer {TOKEN}"}, timeout=httpx2.Timeout(30, read=300)
+    )
+    async with http, streamable_http_client(URL, http_client=http) as (read, write):  # noqa: SIM117
         async with ClientSession(read, write) as session:
             await session.initialize()
 
@@ -99,7 +102,7 @@ async def main() -> int:
                 )
 
                 res = await session.call_tool("get_attachment", {"uid": att_uid})
-                if res.isError:
+                if res.is_error:
                     msg = res.content[0].text if res.content else ""
                     if "Scope" in msg or "scope" in msg:
                         print("get_attachment: abgelehnt wie erwartet ohne proton.attachments ✓")
