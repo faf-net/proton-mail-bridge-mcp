@@ -61,6 +61,9 @@ MAX_SEARCH_LIMIT = 200
 DEFAULT_MAX_CHARS = 20_000
 # Harte Obergrenze für max_chars: auch 0, negative oder riesige Werte landen hier.
 MAX_CHARS_CAP = 100_000
+# get_attachment liefert base64 in der Antwort. Clients mit mcp 2.x brechen bei mehr als 1 MiB je
+# Antwort ab (gemessen 01.12.2026) — größere Anhänge gehen über anhang_ablegen.
+MAX_INLINE_BYTES = int(os.getenv("MAX_INLINE_KB", "700")) * 1024
 # get_thread(mit_text=true): Text nur für die neuesten Mails und je Mail begrenzt.
 THREAD_TEXT_MAILS = 20
 THREAD_TEXT_ZEICHEN_MAX = 5_000
@@ -720,6 +723,13 @@ def check_attachment_size(size: int, max_bytes: int, filename: str = "") -> None
 
 def _get_attachment(uid: int, mailbox: str, index: int | None, filename: str | None) -> dict:
     chosen = _select_attachment(uid, mailbox, index, filename, _mcp_cfg.max_attachment_bytes)
+    if chosen.size > MAX_INLINE_BYTES:
+        raise ValueError(
+            f"Anhang hat {chosen.size // 1024} kB — als base64 zu groß für eine Antwort "
+            f"(Grenze {MAX_INLINE_BYTES // 1024} kB; MCP-Clients nehmen höchstens 1 MiB an). "
+            "Stattdessen anhang_ablegen (Datei in die Ablage), get_attachment_text (Text) "
+            "oder get_attachment_image (verkleinertes Bild) verwenden."
+        )
     return {
         "filename": untrusted.kurzfeld(chosen.filename),
         "content_type": chosen.content_type,
@@ -831,13 +841,14 @@ async def get_attachment_text(
 
 
 def _get_attachment_image(uid: int, mailbox: str, index: int | None, filename: str | None) -> Image:
-    from .ocr import render_png
+    from .ocr import render_png, vision_bild
 
     chosen = _select_attachment(uid, mailbox, index, filename, _mcp_cfg.max_attachment_bytes)
     png = render_png(chosen.content, chosen.content_type, chosen.filename)
     if png is None:
         raise ValueError(f"Anhang {chosen.filename!r} ist weder Bild noch (lesbares) PDF.")
-    return Image(data=png, format="png")
+    daten, fmt = vision_bild(png)
+    return Image(data=daten, format=fmt)
 
 
 @_werkzeug(_NUR_LESEN)

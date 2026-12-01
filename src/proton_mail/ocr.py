@@ -223,6 +223,41 @@ def extract_text(content: bytes, content_type: str, filename: str = "") -> tuple
     return a.text, a.methode
 
 
+# Bild für ein Vision-Modell: Clients mit mcp 2.x nehmen je Antwort höchstens 1 MiB an (base64
+# eingerechnet), ein Handyfoto als PNG hat ein Vielfaches. Deshalb lange Kante und Bytes begrenzen.
+VISION_MAX_KANTE = 2400  # A4 bei 200 dpi (2339 px) bleibt unverändert
+VISION_MAX_BYTES = 600_000  # roh; als base64 rund 800 kB
+
+
+def vision_bild(png: bytes, max_kante: int = VISION_MAX_KANTE, max_bytes: int = VISION_MAX_BYTES):
+    """PNG so verkleinern, dass es durch die Leitung passt. Liefert (Bytes, "png" | "jpeg").
+
+    Erst die lange Kante begrenzen; passt das PNG dann nicht, JPEG mit fallender Güte und,
+    wenn nötig, kleinerer Kante.
+    """
+    with PILImage.open(io.BytesIO(png)) as src:
+        bild = ImageOps.exif_transpose(src).convert("RGB")
+    if max(bild.size) <= max_kante and len(png) <= max_bytes:
+        return png, "png"
+    kante = min(max_kante, max(bild.size))
+    while True:
+        klein = bild.copy()
+        klein.thumbnail((kante, kante), PILImage.LANCZOS)
+        if kante == max_kante or kante == max(bild.size):
+            buf = io.BytesIO()
+            klein.save(buf, "PNG", optimize=True)
+            if buf.tell() <= max_bytes:
+                return buf.getvalue(), "png"
+        for guete in (85, 70, 55):
+            buf = io.BytesIO()
+            klein.save(buf, "JPEG", quality=guete)
+            if buf.tell() <= max_bytes:
+                return buf.getvalue(), "jpeg"
+        if kante <= 600:
+            return buf.getvalue(), "jpeg"
+        kante = int(kante * 0.75)
+
+
 def render_png(
     content: bytes, content_type: str, filename: str = "", dpi: int = DEFAULT_DPI
 ) -> bytes | None:

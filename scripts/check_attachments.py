@@ -33,6 +33,9 @@ MAILBOXES = [
 def un(r):
     if r.is_error:
         return {"_error": r.content[0].text if r.content else "?"}
+    if r.content and getattr(r.content[0], "type", "") == "image":
+        bild = r.content[0]
+        return {"_bild": f"{bild.mime_type}, {len(bild.data) * 3 // 4 // 1024} kB"}
     sc = r.structured_content
     return sc.get("result", sc) if isinstance(sc, dict) else json.loads(r.content[0].text)
 
@@ -83,11 +86,14 @@ async def main() -> int:
                 err = res.get("_error", "") if isinstance(res, dict) else ""
                 if "Scope" in err or "scope" in err:
                     print(f"{tool}: abgelehnt (Scope) ✓")
+                elif "zu groß für eine Antwort" in err:
+                    print(f"{tool}: zu groß für base64, Hinweis auf anhang_ablegen ✓")
                 elif err:
                     print(f"{tool}: unerwarteter Fehler: {err[:120]}")
                     ok = False
                 else:
-                    print(f"{tool}: LIEFERT — Token hat proton.attachments")
+                    was = res.get("_bild") or f"{res.get('size', 0) // 1024} kB als base64"
+                    print(f"{tool}: LIEFERT ({was}) — Token hat proton.attachments")
     print("\nAnhangstest OK ✓" if ok else "\nAnhangstest: FEHLER ✗")
     return 0 if ok else 1
 

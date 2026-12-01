@@ -106,6 +106,8 @@ async def main() -> int:
                     msg = res.content[0].text if res.content else ""
                     if "Scope" in msg or "scope" in msg:
                         print("get_attachment: abgelehnt wie erwartet ohne proton.attachments ✓")
+                    elif "zu groß für eine Antwort" in msg:
+                        print("get_attachment: zu groß für base64, Hinweis auf anhang_ablegen ✓")
                     else:
                         print(f"  ✗ get_attachment unerwarteter Fehler: {msg[:200]}")
                         ok = False

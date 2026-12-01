@@ -155,3 +155,32 @@ def test_bridge_weg_ist_lesbar(monkeypatch):
     monkeypatch.setattr(mcp_server, "_list_mailboxes", weg)
     with pytest.raises(ToolError, match="nicht erreichbar"):
         asyncio.run(_registriert("list_mailboxes")(ctx=None))
+
+
+def test_vision_bild_passt_durch_die_leitung():
+    """Handyfoto (12 MP, verrauscht) muss unter die Grenze; eine A4-Seite bleibt unverändert."""
+    import io
+    import os
+
+    from PIL import Image
+
+    from proton_mail import ocr
+
+    foto = Image.frombytes("RGB", (4000, 3000), os.urandom(4000 * 3000 * 3))
+    buf = io.BytesIO()
+    foto.save(buf, "PNG")
+    daten, fmt = ocr.vision_bild(buf.getvalue())
+    assert len(daten) <= ocr.VISION_MAX_BYTES and fmt == "jpeg"
+    with Image.open(io.BytesIO(daten)) as klein:
+        assert max(klein.size) <= ocr.VISION_MAX_KANTE and klein.size[0] > klein.size[1]
+
+    seite = io.BytesIO()
+    Image.new("RGB", (1654, 2339), "white").save(seite, "PNG")
+    assert ocr.vision_bild(seite.getvalue()) == (seite.getvalue(), "png")
+
+
+def test_get_attachment_zu_gross_fuer_base64(monkeypatch):
+    gross = mcp_server.Attachment("foto.jpg", "image/jpeg", mcp_server.MAX_INLINE_BYTES + 1, b"x")
+    monkeypatch.setattr(mcp_server, "_select_attachment", lambda *a, **k: gross)
+    with pytest.raises(ValueError, match="anhang_ablegen"):
+        mcp_server._get_attachment(1, "INBOX", None, None)
