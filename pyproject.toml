@@ -11,7 +11,7 @@ dependencies = [
     "imapclient>=3.0.1,<4",
     "python-dotenv>=1.0.1",
     # OCR/Vision: PDF-Text + Rendern (pymupdf), OCR (pytesseract -> System-tesseract), Bilder (pillow)
-    "pymupdf>=1.24,<2",
+    "pymupdf>=1.24,<3",
     "pytesseract>=0.3.10",
     "pillow>=13.0",
 ]
