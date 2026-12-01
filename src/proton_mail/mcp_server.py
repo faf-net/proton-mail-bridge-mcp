@@ -241,7 +241,7 @@ def _parse_since(since_date: str | None) -> date | None:
     if not since_date:
         return None
     try:
-        return datetime.strptime(since_date, "%Y-%m-%d").date()  # noqa: DTZ007 — nur das Datum
+        return datetime.strptime(since_date, "%Y-%m-%d").date()
     except ValueError:
         raise ValueError(
             f"since_date muss im Format YYYY-MM-DD sein, bekam {since_date!r}."
@@ -298,7 +298,7 @@ def _parse_datum(wert: str | None, name: str) -> date | None:
     if not wert:
         return None
     try:
-        return datetime.strptime(wert, "%Y-%m-%d").date()  # noqa: DTZ007 — nur das Datum
+        return datetime.strptime(wert, "%Y-%m-%d").date()
     except ValueError:
         raise ValueError(f"{name} muss im Format YYYY-MM-DD sein, bekam {wert!r}.") from None
 

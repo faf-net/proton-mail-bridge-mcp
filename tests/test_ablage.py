@@ -233,7 +233,7 @@ def test_mail_ordner_datum_aus_internaldate():
     eingang = datetime(2026, 10, 5, 23, 30, tzinfo=UTC)
     o = ablage.mail_ordner("Mon, 01 Jan 2019 00:00:00 +0000", "a@b.example", "x", eingang=eingang)
     assert o.startswith("2026-10-06 ")
-    ohne_tz = datetime(2026, 10, 5, 12, 0)  # noqa: DTZ001 — genau das wird getestet
+    ohne_tz = datetime(2026, 10, 5, 12, 0)
     assert ablage.mail_datum("kaputt", eingang=ohne_tz) == "2026-10-05"
 
 

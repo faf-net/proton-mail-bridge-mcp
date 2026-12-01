@@ -112,7 +112,7 @@ docker run -d --name proton-tax-export --network proton_mailnet \
   -e IMAP_HOST=bridge -e IMAP_PORT=143 -e IMAP_TLS_VERIFY=false -e IMAP_TIMEOUT=900 \
   -e EXPORT_DIR=/export -e HOME=/tmp --user 10001:10001 \
   -v "$PWD/../data/export:/export" \
-  --entrypoint python proton-mail-mcp:2026-10-06 -m proton_mail.tax_export
+  --entrypoint python proton-mail-mcp:2026-12-01 -m proton_mail.tax_export
 #   scanner_pdfs.py: gleiches Muster, -m proton_mail.scanner_pdfs
 ```
 

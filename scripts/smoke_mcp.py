@@ -1,6 +1,6 @@
 """End-to-End-Smoke-Test des MCP-Servers über echtes Streamable-HTTP.
 
-Verbindet sich mit Bearer-Token, listet die sechs Tools, ruft list_mailboxes,
+Verbindet sich mit Bearer-Token, listet die acht Tools, ruft list_mailboxes,
 search_emails, get_email, get_attachment_text auf und prüft, dass get_attachment
 je nach Token-Scope entweder liefert oder mit Scope-Fehler abgelehnt wird.
 
@@ -38,6 +38,8 @@ EXPECTED_TOOLS = {
     "get_attachment",
     "get_attachment_text",
     "get_attachment_image",
+    "get_thread",
+    "anhang_ablegen",
 }
 
 
@@ -72,6 +74,8 @@ async def main() -> int:
             rows = _unwrap(
                 await session.call_tool("search_emails", {"mailbox": "INBOX", "limit": 5})
             )
+            if isinstance(rows, dict):  # seit 06.10.2026: {treffer, anzahl, durchsucht, …}
+                rows = rows["treffer"]
             print(f"search_emails -> {len(rows)} Treffer")
             att_uid = None
             for r in rows:

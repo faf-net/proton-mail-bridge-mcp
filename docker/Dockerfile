@@ -1,7 +1,7 @@
 # Multi-Stage: schlankes Laufzeit-Image für den read-only MCP-Server (amd64).
-# Build-Kontext = Repo-Root. Basis-Images auf Digest gepinnt (13.09.2026).
+# Build-Kontext = Repo-Root. Basis-Images auf Digest gepinnt (Python zuletzt 01.12.2026).
 
-ARG PYTHON_DIGEST=sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+ARG PYTHON_DIGEST=sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 FROM python:3.12-slim@${PYTHON_DIGEST} AS build
 COPY --from=ghcr.io/astral-sh/uv@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6 /uv /bin/uv

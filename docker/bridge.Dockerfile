@@ -18,9 +18,9 @@
 ARG DEBIAN_DIGEST=sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
 
 FROM debian:bookworm-slim@${DEBIAN_DIGEST} AS deb
-ARG BRIDGE_VERSION=3.27.0-1
-# sha256 von protonmail-bridge_3.27.0-1_amd64.deb, am 06.10.2026 aus dem Download berechnet.
-ARG BRIDGE_SHA256=4ae1f9a38392379a08ab6cfb61b44078a339f55d1d366bbba0a0d9acf901e900
+ARG BRIDGE_VERSION=3.27.2-1
+# sha256 von protonmail-bridge_3.27.2-1_amd64.deb, am 26.11.2026 aus dem Download berechnet.
+ARG BRIDGE_SHA256=cf08332dcc4a332c3592476855e2007e6daadbcdac11fab6af83470a3255a8dc
 # Zweite Sicherung (seit 06.10.2026): Protons Signatur. Primärschlüssel der Bridge-Entwickler
 # ("Proton Technologies AG (ProtonMail Bridge developers)"), Kennung E2C75D68E6234B07 wie in
 # https://proton.me/support/verifying-bridge-package. Der Schlüssel wird mitgeladen, zählt

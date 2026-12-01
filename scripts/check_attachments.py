@@ -50,9 +50,11 @@ async def main() -> int:
             hit = None
             for mb in MAILBOXES:
                 rows = un(await s.call_tool("search_emails", {"mailbox": mb, "limit": 30}))
-                if isinstance(rows, dict):
+                if isinstance(rows, dict) and "_error" in rows:
                     print(f"{mb}: Fehler {rows['_error'][:100]}")
                     continue
+                if isinstance(rows, dict):  # seit 06.10.2026: {treffer, anzahl, durchsucht, …}
+                    rows = rows["treffer"]
                 cand = [x for x in rows if x["attachment_count"]]
                 print(f"{mb}: {len(rows)} Treffer, {len(cand)} mit Anhang")
                 if cand and hit is None:

@@ -273,7 +273,7 @@ def mail_datum(date_header: str, heute: date | None = None, eingang: datetime | 
     try:
         return parsedate_to_datetime(date_header).date().isoformat()
     except (TypeError, ValueError, IndexError, OverflowError):
-        return (heute or date.today()).isoformat()  # noqa: DTZ011 — Rückfall, Ortsdatum gewollt
+        return (heute or date.today()).isoformat()
 
 
 @dataclass(frozen=True)
