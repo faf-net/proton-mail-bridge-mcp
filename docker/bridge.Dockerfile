@@ -14,13 +14,13 @@
 # umgeht so den Launcher-Autoupdate. Ob der Kern auch ohne Launcher restart-fähig
 # ist, wurde im Betrieb gemessen (siehe DEPLOY.md).
 
-# debian:bookworm-slim (12.15), Digest vom 06.10.2026.
-ARG DEBIAN_DIGEST=sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+# debian:bookworm-slim, Digest vom 23.12.2026.
+ARG DEBIAN_DIGEST=sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 FROM debian:bookworm-slim@${DEBIAN_DIGEST} AS deb
-ARG BRIDGE_VERSION=3.27.2-1
-# sha256 von protonmail-bridge_3.27.2-1_amd64.deb, am 26.11.2026 aus dem Download berechnet.
-ARG BRIDGE_SHA256=cf08332dcc4a332c3592476855e2007e6daadbcdac11fab6af83470a3255a8dc
+ARG BRIDGE_VERSION=3.27.3-1
+# sha256 von protonmail-bridge_3.27.3-1_amd64.deb, am 23.12.2026 aus dem GitHub-Release.
+ARG BRIDGE_SHA256=ebdb6a5a7fbe0671e474f9be313c973efef13087fab8441ad89021fa90d8e789
 # Zweite Sicherung (seit 06.10.2026): Protons Signatur. Primärschlüssel der Bridge-Entwickler
 # ("Proton Technologies AG (ProtonMail Bridge developers)"), Kennung E2C75D68E6234B07 wie in
 # https://proton.me/support/verifying-bridge-package. Der Schlüssel wird mitgeladen, zählt
@@ -28,8 +28,10 @@ ARG BRIDGE_SHA256=cf08332dcc4a332c3592476855e2007e6daadbcdac11fab6af83470a3255a8
 ARG BRIDGE_KEY_FPR=D51E64D3E63EDC3EEF7864CEE2C75D68E6234B07
 RUN apt-get update && apt-get install -y --no-install-recommends gnupg \
     && rm -rf /var/lib/apt/lists/*
-ADD https://proton.me/download/bridge/protonmail-bridge_${BRIDGE_VERSION}_amd64.deb /tmp/bridge.deb
-ADD https://proton.me/download/bridge/protonmail-bridge_${BRIDGE_VERSION}_amd64.deb.sig /tmp/bridge.deb.sig
+# Paket aus Protons GitHub-Release (seit 23.12.2026): proton.me liefert neue Fassungen erst später aus (3.27.3: 404).
+# Der Schlüssel kommt weiter von proton.me, maßgeblich bleiben Prüfsumme und Fingerabdruck.
+ADD https://github.com/ProtonMail/proton-bridge/releases/download/v${BRIDGE_VERSION%-*}/protonmail-bridge_${BRIDGE_VERSION}_amd64.deb /tmp/bridge.deb
+ADD https://github.com/ProtonMail/proton-bridge/releases/download/v${BRIDGE_VERSION%-*}/protonmail-bridge_${BRIDGE_VERSION}_amd64.deb.sig /tmp/bridge.deb.sig
 ADD https://proton.me/download/bridge/bridge_pubkey.gpg /tmp/bridge_pubkey.gpg
 RUN echo "${BRIDGE_SHA256}  /tmp/bridge.deb" | sha256sum -c - \
     && export GNUPGHOME="$(mktemp -d)" \
